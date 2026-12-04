@@ -2,7 +2,9 @@
 
 For every embedder in EMBEDDERS, trains every classifier in `make_classifiers` on
 the dataset's train split (all sharing one embedding pass) and scores it on the
-test split. Writes scores, train time, batch predict time and single-text latency
+test split. Batch embeddings are saved under EMBEDDING_CACHE_DIR (git-ignored), so a
+rerun with the same embedder and texts reads them from disk instead of embedding again.
+Writes scores, train time, batch predict time and single-text latency
 (mean, p90, p95, p99) for each classifier and for the embedder to
 results/<dataset>_<embedder>.csv, and
 the run's metadata (dataset, embedder, split sizes) to results/<dataset>_<embedder>.json.
@@ -33,6 +35,7 @@ import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 from tqdm import tqdm
 
+from llsvm.embedding_cache import EmbeddingCache
 from llsvm.huggingface_text_embedder import HuggingFaceTextEmbedder
 from llsvm.kmeans import KMeansClassifier
 from llsvm.logistic_regression import LogisticRegressionClassifier
@@ -141,6 +144,9 @@ class CachedEmbedder(TextEmbedder):
 # --- Experiment ---------------------------------------------------------------
 
 LATENCY_SAMPLES = 100  # test texts timed one at a time for latency percentiles
+EMBEDDING_CACHE_DIR = ROOT / ".cache" / "embeddings"  # git-ignored; delete an entry to re-embed (and re-time) it
+# Dense 5,000-dim TF-IDF vectors would take ~2 GB per 100k texts and recompute in seconds.
+UNCACHED_EMBEDDERS = {"tfidf"}
 COLUMNS = [
     "family", "macro_f1", "accuracy", "train_seconds", "predict_seconds",
     "latency_ms_mean", "latency_ms_p90", "latency_ms_p95", "latency_ms_p99", "config_hash",
@@ -164,23 +170,36 @@ def latency_ms(predict_one: Callable[[str], object], texts: list[str]) -> dict:
     }
 
 
-def run(train: Split, test: Split, embedder: TextEmbedder, latency_samples: int) -> pd.DataFrame:
+def run(train: Split, test: Split, embedder: TextEmbedder, latency_samples: int,
+        cache: EmbeddingCache | None = None) -> pd.DataFrame:
     """One row per classifier, plus a majority-class baseline and an embedding row, indexed by name.
 
     train_seconds and the predict/latency columns cover the classifier only (embeddings are
-    cached); the embedding row holds the embedder's own batch and single-text costs.
+    cached); the embedding row holds the embedder's own batch and single-text costs. With a
+    `cache`, batch embeddings are read from disk when it has them, and predict_seconds is then
+    the time the test split took when it was first embedded; single-text latency is always
+    measured.
     """
     rng = np.random.default_rng(0)
     sample = [test.texts[i] for i in rng.choice(len(test.texts), min(latency_samples, len(test.texts)), replace=False)]
 
-    test_vecs, embed_seconds = timed(embedder.embed, test.texts)
+    if cache is None:
+        (test_vecs, embed_seconds), train_vecs = timed(embedder.embed, test.texts), None
+    else:
+        test_vecs, embed_seconds, test_hit = cache.embed(embedder, test.texts)
+        train_vecs, _, train_hit = cache.embed(embedder, train.texts)
+        print(f"embeddings in {cache.root}: test {'read' if test_hit else 'computed'}, "
+              f"train {'read' if train_hit else 'computed'}")
     rows = [{
         "classifier": "embedding", "family": "embedder", "predict_seconds": embed_seconds,
         **latency_ms(lambda t: embedder.embed([t]), sample), "config_hash": embedder.model_hash,
     }]
     embedder = CachedEmbedder(embedder)
     embedder.add(test.texts, test_vecs)  # reuse the timed pass rather than embedding test again
-    embedder.embed(train.texts)
+    if train_vecs is None:
+        embedder.embed(train.texts)
+    else:
+        embedder.add(train.texts, train_vecs)
 
     majority = Counter(train.labels).most_common(1)[0][0]
     baseline = [majority] * len(test.labels)
@@ -227,7 +246,8 @@ def main() -> None:
     for embedder_name in args.embedders:
         print(f"\n=== {embedder_name} ===")
         embedder = EMBEDDERS[embedder_name](train.texts)
-        results = run(train, test, embedder, LATENCY_SAMPLES)
+        cache = None if embedder_name in UNCACHED_EMBEDDERS else EmbeddingCache(EMBEDDING_CACHE_DIR)
+        results = run(train, test, embedder, LATENCY_SAMPLES, cache)
         print(results.drop(columns="config_hash").round(4).to_string())
 
         stem = f"{args.dataset}_{embedder_name}"
