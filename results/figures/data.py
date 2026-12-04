@@ -84,7 +84,8 @@ def load() -> Summary:
             df = pd.read_csv(RESULTS / f"{stem}.csv", index_col="classifier")
             n_test[dataset] = json.loads((RESULTS / f"{stem}.json").read_text())["n_test"]
             embed_ms = df.loc["embedding", "latency_ms_mean"]
-            rows = [c for c in df.index if c not in NOT_CLASSIFIERS]
+            # A classifier over experiment.py's training budget has no scores; leave it out.
+            rows = [c for c in df.index if c not in NOT_CLASSIFIERS and pd.notna(df.loc[c, "accuracy"])]
             classifiers += [c for c in rows if c not in classifiers]
             for clf in rows:
                 acc.setdefault(f"{emb}:{clf}", {})[dataset] = float(df.loc[clf, "accuracy"])
