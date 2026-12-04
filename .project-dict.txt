@@ -1,0 +1,8 @@
+doko
+embedder
+embedders
+gersi
+libomp
+llsvm
+minilm
+tfidf

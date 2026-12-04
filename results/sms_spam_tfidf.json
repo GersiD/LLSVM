@@ -1,0 +1,21 @@
+{
+  "dataset": "sms_spam",
+  "dataset_title": "SMS Spam Collection",
+  "embedder": "tfidf",
+  "embedder_config": {
+    "ngram_range": [
+      1,
+      2
+    ],
+    "min_df": 2,
+    "max_df": 1.0,
+    "max_features": 5000,
+    "sublinear_tf": true,
+    "lowercase": true,
+    "norm": "l2",
+    "fitted_hash": "e0b561fff28cd4b16365d77fe4f7f219402e164615b23b8e3aeeb4a52eedcbe3"
+  },
+  "n_train": 4136,
+  "n_test": 1035,
+  "latency_samples": 100
+}
