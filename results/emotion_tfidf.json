@@ -1,0 +1,21 @@
+{
+  "dataset": "emotion",
+  "dataset_title": "Emotion dataset",
+  "embedder": "tfidf",
+  "embedder_config": {
+    "ngram_range": [
+      1,
+      2
+    ],
+    "min_df": 2,
+    "max_df": 1.0,
+    "max_features": 5000,
+    "sublinear_tf": true,
+    "lowercase": true,
+    "norm": "l2",
+    "fitted_hash": "e78e8ec4f8ba9d8f31b7569f97ca722500eae760bdd9eff070475272ea0d9460"
+  },
+  "n_train": 16000,
+  "n_test": 4000,
+  "latency_samples": 100
+}

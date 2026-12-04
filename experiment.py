@@ -6,10 +6,11 @@ test split. Writes scores, train time, batch predict time and single-text latenc
 (mean, p90, p95, p99) for each classifier and for the embedder to
 results/<dataset>_<embedder>.csv, and
 the run's metadata (dataset, embedder, split sizes) to results/<dataset>_<embedder>.json.
-Plotting is separate: see results/plot.py.
+Plotting is separate: see results/plot_summary.py.
 
     uv run experiment.py                     # sms_spam, all embedders
     uv run experiment.py --dataset emotion
+    uv run experiment.py --embedders tfidf   # only these embedders
 
 Each dataset lives in datasets/<name>/, whose download.py writes data/train.parquet
 and data/test.parquet with `text` and `label` columns. To add a dataset, add that
@@ -39,6 +40,7 @@ from llsvm.qda import QDAClassifier
 from llsvm.svm import KernelSVM, LinearSVM
 from llsvm.text_classifier import TextClassifier
 from llsvm.text_embedder import TextEmbedder
+from llsvm.tfidf_text_embedder import TfidfTextEmbedder
 from llsvm.xgboost_classifier import XGBoostClassifier
 
 ROOT = Path(__file__).resolve().parent
@@ -67,9 +69,14 @@ def load_split(dataset: str, split: str) -> Split:
 
 # --- Embedders and classifiers ------------------------------------------------
 
-EMBEDDERS: dict[str, Callable[[], TextEmbedder]] = {
-    "gemma2": lambda: HuggingFaceTextEmbedder("google/embeddinggemma-2", progress=True),
-    "minilm": lambda: HuggingFaceTextEmbedder("sentence-transformers/all-MiniLM-L6-v2", progress=True),
+# Each factory gets the train split's texts; embedders fitted on text (TF-IDF) learn from them only.
+EMBEDDERS: dict[str, Callable[[list[str]], TextEmbedder]] = {
+    "gemma2": lambda _: HuggingFaceTextEmbedder("google/embeddinggemma-2", progress=True),
+    "minilm": lambda _: HuggingFaceTextEmbedder("sentence-transformers/all-MiniLM-L6-v2", progress=True),
+    # Unigrams and bigrams in at least 2 train texts, capped at the 5,000 most frequent:
+    # embeddings are dense, and QDA's per-class covariance is size x size.
+    "tfidf": lambda texts: TfidfTextEmbedder(texts, ngram_range=(1, 2), min_df=2, sublinear_tf=True,
+                                             max_features=5000),
 }
 
 
@@ -79,7 +86,9 @@ def make_classifiers(embedder: TextEmbedder) -> dict[str, TextClassifier]:
         "k-means (k=1)": KMeansClassifier(embedder, k=1),
         "k-means (k=5)": KMeansClassifier(embedder, k=5),
         "logistic regression": LogisticRegressionClassifier(embedder),
-        "QDA": QDAClassifier(embedder),
+        # Covariance eigenvalues of unit vectors scale like 1/size, so QDA's absolute tol must
+        # shrink with the size; this keeps the default 1e-4 for sizes up to 1,000.
+        "QDA": QDAClassifier(embedder, tol=min(1e-4, 0.1 / embedder.size)),
         "linear SVM": LinearSVM(embedder),
         "RBF SVM": KernelSVM(embedder, kernel="rbf"),
         "XGBoost": XGBoostClassifier(embedder),
@@ -205,6 +214,8 @@ def run(train: Split, test: Split, embedder: TextEmbedder, latency_samples: int)
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset", choices=DATASETS, default="sms_spam")
+    parser.add_argument("--embedders", nargs="+", choices=EMBEDDERS, default=list(EMBEDDERS),
+                        help="embedders to run (default: all)")
     args = parser.parse_args()
 
     train, test = load_split(args.dataset, "train"), load_split(args.dataset, "test")
@@ -213,9 +224,9 @@ def main() -> None:
     out = ROOT / "results"
     out.mkdir(exist_ok=True)
 
-    for embedder_name, make_embedder in EMBEDDERS.items():
+    for embedder_name in args.embedders:
         print(f"\n=== {embedder_name} ===")
-        embedder = make_embedder()
+        embedder = EMBEDDERS[embedder_name](train.texts)
         results = run(train, test, embedder, LATENCY_SAMPLES)
         print(results.drop(columns="config_hash").round(4).to_string())
 

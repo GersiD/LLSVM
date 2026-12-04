@@ -4,6 +4,10 @@ One hue per classifier family (neutral gruvbox accents on the light background, 
 both k-means variants look identical and share one legend entry; only their labels tell them apart. Each
 embedder then shifts the hue's brightness, first embedder lightest, so a classifier's bars or points read as
 one colour and the embedder as light vs. dark. Claude is orange; the majority class is grey.
+
+Classifiers of one kind share a hue (both k-means variants; both SVMs), which keeps the hue count low enough
+to tell apart. The SVMs and XGBoost use gruvbox's deeper blue and red, so that blue vs. QDA's aqua and red vs.
+Claude's orange pass the dataviz palette validator's separation checks in both themes.
 """
 
 import os
@@ -26,10 +30,12 @@ GRUVBOX = {
     "purple": ("#d3869b", "#b16286"), "aqua": ("#8ec07c", "#689d6a"), "yellow": ("#fabd2f", "#d79921"),
     "blue": ("#83a598", "#458588"), "green": ("#b8bb26", "#98971a"), "red": ("#fb4934", "#cc241d"),
     "orange": ("#fe8019", "#d65d0e"), "gray": ("#a89984", "#928374"),
+    # One step deeper than the pair above (dark theme: gruvbox neutral; light theme: gruvbox faded).
+    "deep-blue": ("#458588", "#076678"), "deep-red": ("#cc241d", "#9d0006"),
 }
 CLASSIFIER_ACCENTS = {"k-means (k=1)": "purple", "k-means (k=5)": "purple", "logistic regression": "yellow",
-                      "QDA": "aqua", "linear SVM": "blue", "RBF SVM": "green", "XGBoost": "red"}
-SPARE_ACCENTS = ["aqua", "blue", "green", "red", "yellow", "purple"]  # cycled for classifiers not listed above
+                      "QDA": "aqua", "linear SVM": "deep-blue", "RBF SVM": "deep-blue", "XGBoost": "deep-red"}
+SPARE_ACCENTS = ["green", "blue", "red", "aqua", "yellow", "purple"]  # cycled for classifiers not listed above
 BRIGHTNESS = (0.35, -0.3)  # per embedder: > 0 mixes toward white, < 0 toward black (more embedders: interpolated)
 THEMES = {
     "light": dict(bg="#fbf1c7", fg="#3c3836", fg2="#665c54", grid="#d5c4a1", accent=1, suffix=""),
@@ -46,12 +52,15 @@ def brightness(i: int, n: int) -> float:
     return float(np.linspace(*BRIGHTNESS, n)[i]) if n > 1 else 0.0
 
 
-def color(key: str, summary: Summary, theme: str) -> tuple[float, float, float]:
-    """The method's hue, shifted by its embedder's brightness for "<embedder>:<classifier>" keys."""
+def color(key: str, summary: Summary, theme: str, by_embedder: bool = True) -> tuple[float, float, float]:
+    """The method's hue, shifted by its embedder's brightness for "<embedder>:<classifier>" keys unless
+    `by_embedder` is False (charts that mark the embedder another way, e.g. by marker shape)."""
     t, method = THEMES[theme], method_of(key)
     base = GRUVBOX[accent(method, summary)][t["accent"]]
     emb = embedder_of(key)
-    return shade(base, brightness(summary.embedders.index(emb), len(summary.embedders))) if emb else to_rgb(base)
+    if not (emb and by_embedder):
+        return to_rgb(base)
+    return shade(base, brightness(summary.embedders.index(emb), len(summary.embedders)))
 
 
 def accent(method: str, summary: Summary) -> str:
