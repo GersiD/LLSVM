@@ -9,11 +9,14 @@ embedders = ["gemma2", "minilm", "tfidf"]
 train_budget_seconds = 50         # wall-clock limit on one classifier's fit; past it, the fit is killed
 class_weight = "none"                   # "balanced" reweights classes inversely to their frequency
 latency_samples = 100                   # test texts timed one at a time for latency percentiles
-seed = 0                                # picks the latency sample
+batch_timing_samples = 1000             # test texts timed in one batch; scaled to the split for predict_seconds
+seed = 0                                # picks the timing samples
 results_dir = "results"
 
-[embedding_cache]                       # batch embeddings, and how long they took, saved on disk
-dir = ".cache/embeddings"               # git-ignored; delete an entry to re-embed (and re-time) it
+[embedding_cache]                       # batch embeddings saved on disk; stores no timings
+dir = ".cache/embeddings"               # git-ignored; delete an entry to re-embed it
+chunk_size = 256                        # texts embedded at a time (0: all at once)
+pause_seconds = 10                      # rest after each chunk, to keep the GPU from running flat out
 
 # --- Datasets -----------------------------------------------------------------
 # Each lives in datasets/<key>/, whose download.py writes data/{train,test}.parquet.

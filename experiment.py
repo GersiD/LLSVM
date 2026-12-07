@@ -182,37 +182,42 @@ def latency_ms(predict_one: Callable[[str], object], texts: list[str]) -> dict:
 
 
 def run(train: Split, test: Split, embedder: TextEmbedder, classifiers: dict[str, dict], latency_samples: int,
-        seed: int, train_budget: float, class_weight: str | None, cache: EmbeddingCache | None) -> pd.DataFrame:
+        batch_timing_samples: int, seed: int, train_budget: float, class_weight: str | None,
+        cache: EmbeddingCache | None) -> pd.DataFrame:
     """One row per classifier in `classifiers` (name -> config table), plus a majority-class baseline
     and an embedding row, indexed by name.
 
     train_seconds and the predict/latency columns cover the classifier only (embeddings are
-    cached); the embedding row holds the embedder's own batch and single-text costs. With a
-    `cache`, batch embeddings are read from disk when it has them, and predict_seconds is then
-    the time the test split took when it was first embedded; single-text latency is always
-    measured. A classifier whose fit takes longer than `train_budget` seconds gets
-    timed_out=True and no scores.
+    cached); the embedding row holds the embedder's own batch and single-text costs, both
+    measured live: predict_seconds is the time to embed `batch_timing_samples` random test
+    texts in one batch, scaled to the whole test split. Batch embeddings themselves come from
+    `cache` when given, which may throttle them, so they are never what gets timed. A
+    classifier whose fit takes longer than `train_budget` seconds gets timed_out=True and no scores.
     """
     rng = np.random.default_rng(seed)
-    sample = [test.texts[i] for i in rng.choice(len(test.texts), min(latency_samples, len(test.texts)), replace=False)]
+
+    def pick(n: int) -> list[str]:
+        return [test.texts[i] for i in rng.choice(len(test.texts), min(n, len(test.texts)), replace=False)]
+
+    sample, batch_sample = pick(latency_samples), pick(batch_timing_samples)
 
     if cache is None:
-        (test_vecs, embed_seconds), train_vecs = timed(embedder.embed, test.texts), None
+        test_vecs, train_vecs = embedder.embed(test.texts), embedder.embed(train.texts)
     else:
-        test_vecs, embed_seconds, test_hit = cache.embed(embedder, test.texts)
-        train_vecs, _, train_hit = cache.embed(embedder, train.texts)
+        test_vecs, test_hit = cache.embed(embedder, test.texts)
+        train_vecs, train_hit = cache.embed(embedder, train.texts)
         print(f"embeddings in {cache.root}: test {'read' if test_hit else 'computed'}, "
               f"train {'read' if train_hit else 'computed'}")
+    latency = latency_ms(lambda t: embedder.embed([t]), sample)  # also warms the embedder up
+    _, batch_seconds = timed(embedder.embed, batch_sample)
     rows = [{
-        "classifier": "embedding", "family": "embedder", "predict_seconds": embed_seconds,
-        **latency_ms(lambda t: embedder.embed([t]), sample), "config_hash": embedder.model_hash,
+        "classifier": "embedding", "family": "embedder",
+        "predict_seconds": batch_seconds * len(test.texts) / len(batch_sample),
+        **latency, "config_hash": embedder.model_hash,
     }]
     embedder = CachedEmbedder(embedder)
-    embedder.add(test.texts, test_vecs)  # reuse the timed pass rather than embedding test again
-    if train_vecs is None:
-        embedder.embed(train.texts)
-    else:
-        embedder.add(train.texts, train_vecs)
+    embedder.add(test.texts, test_vecs)
+    embedder.add(train.texts, train_vecs)
 
     majority = Counter(train.labels).most_common(1)[0][0]
     baseline = [majority] * len(test.labels)
@@ -255,7 +260,7 @@ def run(train: Split, test: Split, embedder: TextEmbedder, classifiers: dict[str
 def make_cache() -> EmbeddingCache:
     """The embedding cache config.toml's [embedding_cache] table describes."""
     c = CONFIG["embedding_cache"]
-    return EmbeddingCache(ROOT / c["dir"])
+    return EmbeddingCache(ROOT / c["dir"], chunk_size=c["chunk_size"] or None, pause_seconds=c["pause_seconds"])
 
 
 def main() -> None:
@@ -288,7 +293,7 @@ def main() -> None:
             spec = CONFIG["embedders"][embedder_name]
             cache = make_cache() if spec.get("cache", True) else None
             results = run(train, test, embedder, CONFIG["classifiers"], latency_samples,
-                          settings["seed"], args.train_budget, class_weight, cache)
+                          settings["batch_timing_samples"], settings["seed"], args.train_budget, class_weight, cache)
             print(results.drop(columns="config_hash").round(4).to_string())
 
             stem = f"{dataset}_{embedder_name}"
@@ -301,6 +306,7 @@ def main() -> None:
                 "n_train": len(train.texts),
                 "n_test": len(test.texts),
                 "latency_samples": min(latency_samples, len(test.texts)),
+                "batch_timing_samples": min(settings["batch_timing_samples"], len(test.texts)),
                 "train_budget_seconds": args.train_budget,
                 "class_weight": class_weight,
             }
