@@ -14,17 +14,18 @@ from pathlib import Path
 import pandas as pd
 from sklearn.metrics import f1_score
 
+from llsvm.config import load_config
+
 RESULTS = Path(__file__).resolve().parents[1]
 
 NOT_CLASSIFIERS = {"embedding", "majority class"}  # other rows of results/<dataset>_<embedder>.csv
-EMBEDDER_ORDER = ["tfidf", "minilm", "gemma2"]  # unknown embedders follow, sorted
-EMBEDDER_NAMES = {"tfidf": "TF-IDF", "minilm": "MiniLM", "gemma2": "EmbeddingGemma 2"}
-DATASET_NAMES = {"sms_spam": "SMS Spam", "emotion": "Emotion"}
+_CONFIG = load_config()
+EMBEDDER_ORDER = list(_CONFIG["embedders"])  # config.toml order; unknown embedders follow, sorted
+EMBEDDER_NAMES = {key: e["name"] for key, e in _CONFIG["embedders"].items()}
+DATASET_NAMES = {key: d["name"] for key, d in _CONFIG["datasets"].items()}
 # Method names: full ones for legends, short ones for point labels. Legends show "Full Name (SHORT)".
-FULL_NAMES = {"k-means (k=1)": "K-Means, k=1", "k-means (k=5)": "K-Means, k=5", "logistic regression": "Logistic Regression",
-              "QDA": "Quadratic Discriminant Analysis", "linear SVM": "SVM, linear", "RBF SVM": "SVM, RBF", "XGBoost": "XGBoost", "majority": "Majority Class"}
-SHORT_NAMES = {"k-means (k=1)": "km1", "k-means (k=5)": "km5", "logistic regression": "LR", "QDA": "QDA",
-               "linear SVM": "SVM", "RBF SVM": "RBF", "XGBoost": "XGB", "claude": "Claude"}
+FULL_NAMES = {key: c["full_name"] for key, c in _CONFIG["classifiers"].items()} | {"majority": "Majority Class"}
+SHORT_NAMES = {key: c["short_name"] for key, c in _CONFIG["classifiers"].items()} | {"claude": "Claude"}
 
 
 def method_of(key: str) -> str:

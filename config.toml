@@ -1,0 +1,135 @@
+# Settings for experiment.py, experiment_claude.py and the figures in results/.
+# Command-line flags override some of these for a single run; see each script's --help.
+
+# --- experiment.py ------------------------------------------------------------
+
+[experiment]
+datasets = ["sms_spam"]                 # run with --datasets to pick others
+embedders = ["gemma2", "minilm", "tfidf"]
+train_budget_seconds = 50         # wall-clock limit on one classifier's fit; past it, the fit is killed
+class_weight = "none"                   # "balanced" reweights classes inversely to their frequency
+latency_samples = 100                   # test texts timed one at a time for latency percentiles
+seed = 0                                # picks the latency sample
+results_dir = "results"
+
+[embedding_cache]                       # batch embeddings, and how long they took, saved on disk
+dir = ".cache/embeddings"               # git-ignored; delete an entry to re-embed (and re-time) it
+
+# --- Datasets -----------------------------------------------------------------
+# Each lives in datasets/<key>/, whose download.py writes data/{train,test}.parquet.
+#   title        written to the results metadata
+#   name         short name used in figures and tables
+#   claude_task  what the text is and what its labels mean, for Claude's system prompt
+
+[datasets.sms_spam]
+title = "SMS Spam Collection"
+name = "SMS Spam"
+claude_task = """an SMS message. Label it spam (unsolicited advertising, scams, prize or premium-rate offers) \
+or ham (any legitimate personal or business message)."""
+
+[datasets.emotion]
+title = "Emotion dataset"
+name = "Emotion"
+claude_task = "an English tweet. Label it with the main emotion its author expresses."
+
+# --- Embedders ----------------------------------------------------------------
+# Tables appear in plot order. kind is "huggingface" or "tfidf"; name is the display name;
+# cache = false skips the embedding cache; every other key is passed to the embedder's constructor.
+
+[embedders.tfidf]
+kind = "tfidf"
+name = "TF-IDF"
+cache = false  # dense 5,000-dim vectors (~2 GB per 100k texts) that take seconds to recompute
+# Unigrams and bigrams in at least 2 train texts, capped at the 5,000 most frequent:
+# embeddings are dense, and QDA's per-class covariance is size x size.
+ngram_range = [1, 2]
+min_df = 2
+sublinear_tf = true
+max_features = 5000
+
+[embedders.minilm]
+kind = "huggingface"
+name = "MiniLM"
+model_id = "sentence-transformers/all-MiniLM-L6-v2"
+
+[embedders.gemma2]
+kind = "huggingface"
+name = "EmbeddingGemma 2"
+model_id = "google/embeddinggemma-2"
+
+# --- Classifiers --------------------------------------------------------------
+# Tables appear in plot order; the key is the classifier's name in results files.
+# kind is one of kmeans, logistic_regression, qda, linear_svm, kernel_svm, xgboost.
+# full_name and short_name label figures; every other key is passed to the constructor.
+# [experiment] class_weight goes to every kind that takes one (all but kmeans).
+
+[classifiers."k-means (k=1)"]
+kind = "kmeans"
+full_name = "K-Means, k=1"
+short_name = "km1"
+k = 1
+
+[classifiers."k-means (k=5)"]
+kind = "kmeans"
+full_name = "K-Means, k=5"
+short_name = "km5"
+k = 5
+
+[classifiers."logistic regression"]
+kind = "logistic_regression"
+full_name = "Logistic Regression"
+short_name = "LR"
+
+[classifiers.QDA]
+kind = "qda"
+full_name = "Quadratic Discriminant Analysis"
+short_name = "QDA"
+# Covariance eigenvalues of unit vectors scale like 1/size, so QDA's absolute tol must shrink
+# with the embedding size: tol = min(tol_max, tol_per_size / size), 1e-4 for sizes up to 1,000.
+tol_max = 1e-4
+tol_per_size = 0.1
+
+[classifiers."linear SVM"]
+kind = "linear_svm"
+full_name = "SVM, linear"
+short_name = "SVM"
+
+[classifiers."RBF SVM"]
+kind = "kernel_svm"
+full_name = "SVM, RBF"
+short_name = "RBF"
+kernel = "rbf"
+
+[classifiers.XGBoost]
+kind = "xgboost"
+full_name = "XGBoost"
+short_name = "XGB"
+
+# --- experiment_claude.py -----------------------------------------------------
+
+[claude]
+dataset = "sms_spam"
+backend = "claude-code"                 # "claude-code" (claude.ai plan) or "api" (ANTHROPIC_API_KEY)
+model = "claude-sonnet-5-5"
+effort = "low"
+max_cost_usd = 3.0                      # stop sending once spend in this run reaches this
+max_failures = 10                       # stop after this many replies in a row without a label
+sample_seed = 0                         # seeds the stratified --limit sample
+results_dir = "results/claude"
+# {task} is the dataset's claude_task; {labels} the comma-separated label set.
+system_prompt = "You are a text classifier. Each user message is {task} Answer with exactly one label from: {labels}."
+fallback_models = ["claude-opus-5-5", "claude-sonnet-5-5"]  # api backend: accept server-side refusal fallbacks
+est_tokens = [250, 200]                 # rough (input, output) tokens per API request; output includes thinking
+claude_code_cost_factor = 2             # claude -p costs roughly 2x a direct API call (extra structured-output turn)
+claude_code_timeout_seconds = 300       # per request
+api_max_tokens = 1024
+api_max_retries = 5
+
+[claude.concurrency]                    # requests in flight at once, per backend
+claude-code = 4
+api = 8
+
+[claude.prices]                         # model -> [input, output] USD per million tokens
+claude-opus-5-5 = [4.00, 20.00]
+claude-sonnet-5-5 = [2.00, 10.00]
+claude-haiku-5-5 = [0.10, 0.50]
