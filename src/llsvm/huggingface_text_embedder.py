@@ -67,8 +67,12 @@ class HuggingFaceTextEmbedder(TextEmbedder):
         return self._size
 
     def _embed(self, texts: list[str]) -> np.ndarray:
+        # A multimodal model (e.g. EmbeddingGemma 2) reads a string that looks like a media URL
+        # or path ("https://youtu.be/...", "...jpg") as an image, audio or video to fetch and
+        # decode. Marking each input as text keeps it text; plain text embeds identically.
+        inputs = texts if self._model.modalities == ["text"] else [{"text": t} for t in texts]
         return self._model.encode(
-            texts,
+            inputs,
             batch_size=self._batch_size,
             normalize_embeddings=self._normalize,
             convert_to_numpy=True,
