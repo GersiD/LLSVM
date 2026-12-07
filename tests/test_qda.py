@@ -27,3 +27,12 @@ def test_separates_classes_by_spread_where_linear_cannot():
     linear = LogisticRegressionClassifier(FakeEmbedder())
     linear._fit(X, y)
     assert (linear._predict(X) == y).mean() < 0.7
+
+
+def test_balanced_class_weight_uses_equal_priors():
+    texts = [f"c0 {i}" for i in range(18)] + ["c1 a", "c1 b"]
+    labels = [0] * 18 + [1] * 2
+    clf = QDAClassifier(FakeEmbedder(), class_weight="balanced").fit(texts, labels)
+    np.testing.assert_allclose(clf._model.priors_, [0.5, 0.5])
+    unweighted = QDAClassifier(FakeEmbedder()).fit(texts, labels)
+    np.testing.assert_allclose(unweighted._model.priors_, [0.9, 0.1])

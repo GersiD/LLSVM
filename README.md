@@ -45,12 +45,12 @@ The biggest surprise was the simplest baseline. TF-IDF word counts with a linear
 
 ## Running it
 
-    uv run experiment.py                     # SMS Spam, every embedder
-    uv run experiment.py --dataset emotion
+    uv run experiment.py                            # what config.toml says (SMS Spam, every embedder)
+    uv run experiment.py --datasets emotion         # flags override config.toml for one run
     uv run experiment.py --embedders tfidf          # only some embedders
     uv run experiment_claude.py --dataset emotion   # Claude baseline (asks before sending requests)
 
-Each `experiment.py` run goes through every embedder in `EMBEDDERS` and writes `results/<dataset>_<embedder>.csv` and `results/<dataset>_<embedder>.json` for each. `experiment_claude.py` writes to `results/claude/`. Then:
+Settings live in `config.toml`: which datasets and embedders to run, each classifier's hyperparameters, the training budget per classifier, class weighting, and the Claude baseline's model, effort, prompt and cost cap. Each `experiment.py` run goes through every dataset and embedder it is given and writes `results/<dataset>_<embedder>.csv` and `results/<dataset>_<embedder>.json` for each. `experiment_claude.py` writes to `results/claude/`. Then:
 
     uv run results/plot_summary.py   # results/plots/pareto.png (the chart above), accuracy.png and results/all_models.md
 

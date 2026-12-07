@@ -3,9 +3,10 @@
 Named xgboost_classifier.py, not xgboost.py, so it doesn't shadow the xgboost package.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
+from sklearn.utils.class_weight import compute_sample_weight
 from xgboost import XGBClassifier
 
 from llsvm.text_classifier import TextClassifier
@@ -23,6 +24,8 @@ class XGBoostClassifier(TextClassifier):
         subsample: Fraction of rows sampled per tree.
         colsample_bytree: Fraction of embedding dimensions sampled per tree.
         seed: Seeds row/column sampling, for reproducibility.
+        class_weight: "balanced" weights each training example inversely to its
+            class's frequency; None weights all equally.
         n_jobs: Threads to train with. Doesn't change the model, so it isn't
             part of `config()`.
     """
@@ -36,6 +39,7 @@ class XGBoostClassifier(TextClassifier):
         subsample: float = 1.0,
         colsample_bytree: float = 1.0,
         seed: int = 0,
+        class_weight: Literal["balanced"] | None = None,
         n_jobs: int | None = None,
     ):
         super().__init__(embedder)
@@ -45,6 +49,7 @@ class XGBoostClassifier(TextClassifier):
         self.subsample = subsample
         self.colsample_bytree = colsample_bytree
         self.seed = seed
+        self.class_weight = class_weight
         self.n_jobs = n_jobs
         self._model: XGBClassifier | None = None
 
@@ -56,9 +61,11 @@ class XGBoostClassifier(TextClassifier):
             "subsample": self.subsample,
             "colsample_bytree": self.colsample_bytree,
             "seed": self.seed,
+            "class_weight": self.class_weight,
         }
 
     def _fit(self, X: np.ndarray, y: np.ndarray) -> None:
+        weights = compute_sample_weight(self.class_weight, y) if self.class_weight else None
         self._model = XGBClassifier(
             n_estimators=self.n_estimators,
             max_depth=self.max_depth,
@@ -68,7 +75,7 @@ class XGBoostClassifier(TextClassifier):
             random_state=self.seed,
             n_jobs=self.n_jobs,
             tree_method="hist",
-        ).fit(X, y)
+        ).fit(X, y, sample_weight=weights)
 
     def _predict(self, X: np.ndarray) -> np.ndarray:
         return self._model.predict(X)
